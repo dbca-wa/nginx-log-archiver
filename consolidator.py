@@ -23,26 +23,47 @@ SENTRY_CRON_URL = os.getenv("SENTRY_CRON_URL")
 LOGGER = configure_logging()
 
 
+def _to_int(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _to_float(value) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def json_log_to_csv(in_file: TextIO, out_file: BufferedWriter):
     """Converts a JSON-formatted access log file to a CSV flat file."""
     loglist = []
-    for line in in_file.readlines():
-        d = json.loads(line)
-        if d["source"] == "stdout" and "log" not in d:  # Skips errors and non-Nginx logs.
+    for line in in_file:
+        try:
+            d = json.loads(line)
+        except:  # JSON parse error, skip line
+            continue
+        if d.get("source") == "stdout" and "log" not in d:  # Skips errors and non-Nginx logs.
+            if "host" not in d or "timestamp" not in d or "remote_ip" not in d:
+                continue
             loglist.append(
                 [
                     d["timestamp"],
                     d["remote_ip"],
                     d["host"],
-                    d["uri"],
-                    d["query"],
-                    d["method"],
-                    d["protocol"],
-                    int(d["status"]),  # Transform str to int
-                    int(float(d["request_time"]) * 1000 * 1000),  # Transform to microseconds
-                    int(d["bytes_sent"]),  # Transform str to int
-                    re.sub(r"\r|\n|\"|'", "", d["user_agent"]),  # Remove quotes and newlines in the User-Agent string
-                    d["ssouser"],
+                    d.get("uri", ""),
+                    d.get("query", ""),
+                    d.get("method", ""),
+                    d.get("protocol", ""),
+                    int(_to_int(d.get("status", 0))),  # Transform str to int
+                    int(_to_float(d.get("request_time", 0)) * 1000 * 1000),  # Transform to microseconds
+                    int(_to_int(d.get("bytes_sent", 0))),  # Transform str to int
+                    re.sub(r"\r|\n|\"|'", "", d.get("user_agent", "")),  # Remove quotes and newlines in the User-Agent string
+                    d.get("ssouser", ""),
+                    d.get("conn_ip", ""),
+                    d.get("xff", ""),
                 ]
             )
     writer = csv.writer(out_file, escapechar="\\")
@@ -82,7 +103,7 @@ def consolidate_json_errors(timestamp: str, source_dir: str, destination_dir: st
         source = os.path.join(source_dir, f)
         LOGGER.info(f"Processing {source} errors")
         log = open(source, "r", errors="replace")
-        for line in log.readlines():
+        for line in log:
             d = json.loads(line)
             if d["source"] == "stderr":  # Only process error logs.
                 log_line = d["log"]
